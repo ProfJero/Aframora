@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "aframora-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  // Daily at 06:00 UTC: flag listings whose availability has not been reconfirmed.
+  "triggers": { "crons": ["0 6 * * *"] },
+  "vars": {
+    "SUPABASE_URL": "https://nnfdvginpnvrzzvlsjgr.supabase.co",
+    // Publishable (client-safe) key. Privileged actions are gated by API_TOKEN inside the database.
+    "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_YfoYCL1jU-9Md0Jxk32zyQ_pWj7pQev",
+    "ALLOWED_ORIGINS": "https://aframora.pages.dev,http://localhost:5173"
+  }
+  // Secrets (set with `wrangler secret put`): API_TOKEN, IP_HASH_SALT
+}
