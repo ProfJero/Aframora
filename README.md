@@ -47,10 +47,25 @@ publishable key, API URL).
 
 ## Deploying
 
+**Normal route — GitHub Actions** (`.github/workflows/deploy.yml`): every push to `main`
+builds and deploys both the Pages site and the worker. Add two repository secrets first
+(GitHub → Settings → Secrets and variables → Actions):
+
+- `CLOUDFLARE_API_TOKEN` — token with *Workers Scripts: Edit* and *Cloudflare Pages: Edit*
+- `CLOUDFLARE_ACCOUNT_ID` — `d76a9b709bf34ed35b49d1c1602a3c2b`
+
+**By hand:**
+
 ```bash
 cd web && npm run build && npx wrangler pages deploy dist --project-name aframora --branch main
 cd worker && npx wrangler deploy
 ```
+
+**Fallback** (`web/scripts/deploy-pages-worker.sh`): bundles the built site into a single Pages
+`_worker.js` and uploads it with the account token only. Used for the first deployment because
+the build environment's proxy rewrites the `Authorization` header, which breaks Pages'
+asset-upload step. In this mode every page request runs as a Pages Function (counts toward the
+free 100k requests/day), so switch back to the normal route once the GitHub secrets are set.
 
 Worker secrets: `API_TOKEN` (its hash must be in `private.api_tokens`) and `IP_HASH_SALT`:
 

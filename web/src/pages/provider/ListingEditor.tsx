@@ -111,7 +111,7 @@ export default function ListingEditor() {
   const updRoom = (i: number, patch: Partial<RoomType>) =>
     setRooms((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
-  const validate = (submit: boolean): string | null => {
+  const validate = (): string | null => {
     if (f.title.trim().length < 5) return 'Give the listing a title of at least 5 characters.';
     if (f.description.trim().length < 20) return 'Add a description of at least 20 characters.';
     if (!f.area_id) return 'Choose the area.';
@@ -124,6 +124,21 @@ export default function ListingEditor() {
       if (r.payment_period === 'other' && !r.period_note?.trim())
         return `Room option ${i + 1}: describe what period the price covers.`;
     }
+    return null;
+  };
+
+  /** Soft check for likely typos, e.g. GH₵45 per academic year. */
+  const suspiciousPrice = (): string | null => {
+    const low = rooms.find(
+      (r) =>
+        (r.payment_period === 'academic_year' && Number(r.price_ghs) < 300) ||
+        (r.payment_period === 'semester' && Number(r.price_ghs) < 150) ||
+        (r.payment_period === 'month' && Number(r.price_ghs) < 30),
+    );
+    return low ? `"${low.label}" is priced at only GH₵${low.price_ghs}. Is that correct?` : null;
+  };
+
+  const validateSubmit = (submit: boolean): string | null => {
     if (submit) {
       if (!photos.length) return 'Add at least one photo before submitting (3 or more recommended).';
       if (!confirmed) return 'Please confirm the information and photos are accurate.';
@@ -134,8 +149,10 @@ export default function ListingEditor() {
   const save = async (submit: boolean) => {
     setError(null);
     setNotice(null);
-    const problem = validate(submit);
+    const problem = validate() ?? validateSubmit(submit);
     if (problem) return setError(problem);
+    const odd = suspiciousPrice();
+    if (odd && !confirm(odd)) return;
     setBusy(true);
     try {
       const row = {
@@ -365,7 +382,17 @@ export default function ListingEditor() {
             <div key={i} className="grid gap-3 rounded-lg border border-stone-200 p-3 sm:grid-cols-6">
               <div className="sm:col-span-2">
                 <label className="label">Room name</label>
-                <input className="input" maxLength={60} value={r.label} onChange={(e) => updRoom(i, { label: e.target.value })} placeholder="e.g. 2 in a room" />
+                <input
+                  className="input"
+                  maxLength={60}
+                  value={r.label}
+                  onChange={(e) => {
+                    // "2 in a room", "4-in-1" -> fill people per room automatically
+                    const m = e.target.value.match(/(\d{1,2})\s*-?\s*in\b/i);
+                    updRoom(i, m ? { label: e.target.value, occupants: Math.min(12, Number(m[1])) } : { label: e.target.value });
+                  }}
+                  placeholder="e.g. 2 in a room"
+                />
               </div>
               <div>
                 <label className="label">People/room</label>

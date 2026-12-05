@@ -144,7 +144,7 @@ create table public.reports (
   reporter_ip_hash text,
   status public.report_status not null default 'open',
   resolution text,
-  resolved_by uuid references public.profiles (id),
+  resolved_by uuid references public.profiles (id) on delete set null,
   resolved_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -153,7 +153,7 @@ create table public.moderation_actions (
   id bigserial primary key,
   listing_id uuid references public.listings (id) on delete cascade,
   provider_id uuid references public.provider_profiles (user_id) on delete cascade,
-  admin_id uuid references public.profiles (id),
+  admin_id uuid references public.profiles (id) on delete set null,
   action text not null,
   reason text,
   created_at timestamptz not null default now()
@@ -895,3 +895,9 @@ insert into public.facilities (name, slug, sort_order) values
 -- The API worker's token is NOT stored here. Register its SHA-256 hash with:
 --   insert into private.api_tokens (name, token_hash)
 --   values ('aframora-api-worker', encode(extensions.digest('<token>', 'sha256'), 'hex'));
+
+-- Storage deletes need SELECT visibility of the object row.
+create policy "providers and admins list their photos" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'listing-photos'
+         and ((storage.foldername(name))[1] = (select auth.uid())::text or (select private.is_admin())));
