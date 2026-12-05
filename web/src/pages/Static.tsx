@@ -25,7 +25,7 @@ export function Advertise() {
     <Prose>
       <H1>List your hostel or rooms on Aframora — free</H1>
       <p>
-        Reach UCC students looking for accommodation in Amamoma, Kwaprow, Apewosika, Ayensu, Kokoado, Duakor and
+        Reach students looking for accommodation in Amamoma, Kwaprow, Apewosika, Ayensu, Kokoado, Duakor and
         around campus. Basic listings are free at launch: no listing fee, no subscription, no commission.
       </p>
       <ol className="list-decimal space-y-2 pl-6">
@@ -72,7 +72,7 @@ export function Safety() {
         Hostel fees and advance payments are regulated by the Rent Control Department. In May 2026 Rent Control
         announced a freeze on hostel fee increases for the 2026/27 academic year, and it has applied the Rent Act's
         limit on advance rent to hostels; some operators dispute this. If you are asked to pay an increase or a long
-        advance, check with the UCC SRC or Rent Control before paying.
+        advance, check with your SRC or Rent Control before paying.
       </p>
       <p className="text-sm text-stone-500">This is general information, not legal advice.</p>
       <H2>Something wrong?</H2>

@@ -1,8 +1,9 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Alert, AvailabilityBadge, FreshnessBadge, Spinner, StatusBadge } from '../components/ui';
-import { submitReport, trackContact } from '../lib/api';
+import { Alert, AvailabilityBadge, FreshnessBadge, Spinner, StatusBadge, toast } from '../components/ui';
+import { submitReport, trackContact, trackEvent } from '../lib/api';
 import {
+  PHOTO_CATEGORY_LABELS,
   PROVIDER_TYPE_LABELS,
   REPORT_REASON_LABELS,
   TYPE_LABELS,
@@ -13,14 +14,17 @@ import {
   whatsappLink,
 } from '../lib/format';
 import { errorMessage, photoUrl, supabase } from '../lib/supabase';
-import { LISTING_SELECT, type ListingFull, type ReportReason } from '../lib/types';
+import { LISTING_SELECT, type ListingFull, type ListingPhoto, type PhotoCategory, type ReportReason } from '../lib/types';
 import { useLookups } from '../lib/useLookups';
+
+type GalleryFilter = 'all' | PhotoCategory | `room:${string}`;
 
 export default function ListingDetail() {
   const { id } = useParams();
   const { facilities } = useLookups();
   const [listing, setListing] = useState<ListingFull | null | undefined>(undefined);
-  const [photoIndex, setPhotoIndex] = useState(0);
+  const [filter, setFilter] = useState<GalleryFilter>('all');
+  const [lightbox, setLightbox] = useState<number | null>(null);
   const [showReport, setShowReport] = useState(false);
 
   useEffect(() => {
@@ -30,134 +34,216 @@ export default function ListingDetail() {
       .select(LISTING_SELECT)
       .eq('id', id)
       .maybeSingle()
-      .then(({ data }) => setListing((data as unknown as ListingFull) ?? null));
+      .then(({ data }) => {
+        const l = (data as unknown as ListingFull) ?? null;
+        setListing(l);
+        if (l?.moderation_status === 'published') trackEvent('listing_view', { listing_id: l.id, area_id: l.area_id ?? undefined });
+        if (l) document.title = `${l.title} · Aframora`;
+      });
+    return () => {
+      document.title = 'Aframora · Student accommodation';
+    };
   }, [id]);
+
+  const photos = useMemo(
+    () => (listing ? [...listing.photos].sort((a, b) => a.sort_order - b.sort_order) : []),
+    [listing],
+  );
+  const shown = useMemo(() => {
+    if (filter === 'all') return photos;
+    if (filter.startsWith('room:')) return photos.filter((p) => p.room_type_id === filter.slice(5));
+    return photos.filter((p) => p.category === filter);
+  }, [photos, filter]);
+  const categories = useMemo(
+    () => (Object.keys(PHOTO_CATEGORY_LABELS) as PhotoCategory[]).filter((c) => photos.some((p) => p.category === c)),
+    [photos],
+  );
+
+  // Keyboard navigation in the lightbox
+  useEffect(() => {
+    if (lightbox === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightbox(null);
+      if (e.key === 'ArrowRight') setLightbox((i) => (i === null ? i : (i + 1) % shown.length));
+      if (e.key === 'ArrowLeft') setLightbox((i) => (i === null ? i : (i - 1 + shown.length) % shown.length));
+    };
+    window.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+    };
+  }, [lightbox, shown.length]);
 
   if (listing === undefined) return <Spinner />;
   if (listing === null)
     return (
       <div className="mx-auto max-w-lg px-4 py-16 text-center">
         <h1 className="text-xl font-bold">Listing not available</h1>
-        <p className="mt-2 text-stone-600">
-          It may have been filled, paused, or not reconfirmed by the provider recently.
-        </p>
+        <p className="mt-2 text-stone-600">It may have been filled, paused, or not reconfirmed by the provider recently.</p>
         <Link to="/" className="btn btn-primary mt-6">
           Browse other places
         </Link>
       </div>
     );
 
-  const photos = [...listing.photos].sort((a, b) => a.sort_order - b.sort_order);
   const rooms = [...listing.room_types].sort((a, b) => a.sort_order - b.sort_order || a.price_ghs - b.price_ghs);
   const facilityNames = facilities.filter((f) => listing.facilities.some((lf) => lf.facility_id === f.id));
   const provider = listing.provider;
   const isLive = listing.moderation_status === 'published';
   const whatsapp = provider?.whatsapp || provider?.phone;
+  const roomPhotoCount = (roomId?: string) => photos.filter((p) => p.room_type_id === roomId).length;
+
+  const share = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) await navigator.share({ title: listing.title, url });
+      else {
+        await navigator.clipboard.writeText(url);
+        toast('Link copied');
+      }
+    } catch {
+      /* cancelled */
+    }
+  };
+
+  const showRoomPhotos = (roomId: string) => {
+    setFilter(`room:${roomId}`);
+    document.getElementById('gallery')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const contactButtons = provider && isLive && (
+    <>
+      {whatsapp && (
+        <a
+          href={whatsappLink(whatsapp, listing)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn flex-1 bg-[#25D366] text-white hover:brightness-95"
+          onClick={() => trackContact(listing.id, 'whatsapp')}
+        >
+          WhatsApp
+        </a>
+      )}
+      <a
+        href={`tel:+${internationalNumber(provider.phone)}`}
+        className="btn btn-secondary flex-1"
+        onClick={() => trackContact(listing.id, 'phone')}
+      >
+        Call
+      </a>
+    </>
+  );
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-6">
-      <Link to="/" className="text-sm font-medium text-brand-800">
-        ← Back to search
-      </Link>
+    <div className="mx-auto max-w-6xl px-4 pb-28 pt-4 lg:pb-8">
+      <div className="flex items-center justify-between">
+        <Link to="/" className="text-sm font-medium text-brand-800">
+          ← Back to search
+        </Link>
+        <button onClick={share} className="btn btn-secondary btn-sm">
+          Share
+        </button>
+      </div>
 
       {!isLive && (
         <div className="mt-4">
           <Alert kind="warn">
-            Preview only — this listing is <StatusBadge status={listing.moderation_status} /> and is not visible to
-            students.
+            Preview only — this listing is <StatusBadge status={listing.moderation_status} /> and is not visible to students.
           </Alert>
         </div>
       )}
 
-      <div className="mt-4 grid gap-8 lg:grid-cols-[1.4fr_1fr]">
-        <div>
-          <div className="card overflow-hidden">
-            <div className="relative aspect-[4/3] bg-stone-200">
-              {photos.length ? (
-                <img
-                  src={photoUrl(photos[photoIndex].storage_path)}
-                  alt={`${listing.title} photo ${photoIndex + 1}`}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full items-center justify-center text-stone-500">No photos</div>
-              )}
-              {photos.length > 1 && (
-                <>
-                  <button
-                    className="absolute left-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-2 text-lg shadow"
-                    onClick={() => setPhotoIndex((i) => (i - 1 + photos.length) % photos.length)}
-                    aria-label="Previous photo"
-                  >
-                    ‹
-                  </button>
-                  <button
-                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-white/90 px-3 py-2 text-lg shadow"
-                    onClick={() => setPhotoIndex((i) => (i + 1) % photos.length)}
-                    aria-label="Next photo"
-                  >
-                    ›
-                  </button>
-                  <span className="absolute bottom-2 right-2 rounded bg-black/60 px-2 py-0.5 text-xs text-white">
-                    {photoIndex + 1} / {photos.length}
-                  </span>
-                </>
-              )}
+      {/* Gallery */}
+      <section id="gallery" className="mt-4 scroll-mt-20">
+        {photos.length === 0 ? (
+          <div className="flex aspect-[16/9] items-center justify-center rounded-2xl bg-stone-200 text-stone-500">No photos yet</div>
+        ) : (
+          <>
+            <div className="grid h-64 gap-2 overflow-hidden rounded-2xl sm:h-96 sm:grid-cols-4 sm:grid-rows-2">
+              {shown.slice(0, 5).map((p, i) => (
+                <button
+                  key={p.id}
+                  onClick={() => setLightbox(i)}
+                  className={`relative overflow-hidden bg-stone-200 ${i === 0 ? 'sm:col-span-2 sm:row-span-2' : 'hidden sm:block'}`}
+                >
+                  <img
+                    src={photoUrl(p, i === 0 ? 1200 : 600)}
+                    alt={p.caption ?? PHOTO_CATEGORY_LABELS[p.category]}
+                    className="h-full w-full object-cover transition hover:scale-[1.02]"
+                    loading={i === 0 ? 'eager' : 'lazy'}
+                  />
+                  {i === 4 && shown.length > 5 && (
+                    <span className="absolute inset-0 flex items-center justify-center bg-black/50 text-lg font-semibold text-white">
+                      +{shown.length - 5} more
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
-            {photos.length > 1 && (
-              <div className="flex gap-2 overflow-x-auto p-2">
-                {photos.map((p, i) => (
-                  <button key={p.id} onClick={() => setPhotoIndex(i)} className={`shrink-0 overflow-hidden rounded ${i === photoIndex ? 'ring-2 ring-brand-800' : ''}`}>
-                    <img src={photoUrl(p.storage_path)} alt="" loading="lazy" className="h-14 w-20 object-cover" />
-                  </button>
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+              <FilterChip on={filter === 'all'} onClick={() => setFilter('all')}>
+                All photos · {photos.length}
+              </FilterChip>
+              {categories.map((c) => (
+                <FilterChip key={c} on={filter === c} onClick={() => setFilter(c)}>
+                  {PHOTO_CATEGORY_LABELS[c]} · {photos.filter((p) => p.category === c).length}
+                </FilterChip>
+              ))}
+              {rooms
+                .filter((r) => r.id && roomPhotoCount(r.id))
+                .map((r) => (
+                  <FilterChip key={r.id} on={filter === `room:${r.id}`} onClick={() => setFilter(`room:${r.id}`)}>
+                    {r.label} · {roomPhotoCount(r.id)}
+                  </FilterChip>
                 ))}
-              </div>
-            )}
-          </div>
-
-          <div className="mt-6">
-            <div className="flex flex-wrap items-center gap-2">
-              <AvailabilityBadge availability={listing.availability} />
-              <FreshnessBadge lastConfirmed={listing.last_confirmed_at} availability={listing.availability} />
-              <span className="badge bg-stone-100 text-stone-600">Ref {listingRef(listing.id)}</span>
+              <button onClick={() => setLightbox(0)} className="ml-auto shrink-0 text-sm font-medium text-brand-800 underline sm:hidden">
+                View {shown.length}
+              </button>
             </div>
-            <h1 className="mt-3 text-2xl font-bold tracking-tight md:text-3xl">{listing.title}</h1>
-            <p className="mt-1 text-stone-600">
-              {TYPE_LABELS[listing.accommodation_type]} · {listing.area?.name ?? listing.area_other} ·{' '}
-              {listing.location_detail}
-            </p>
-            {listing.distance_note && (
-              <p className="mt-1 text-sm text-stone-500">Distance (provider's estimate): {listing.distance_note}</p>
-            )}
+          </>
+        )}
+      </section>
+
+      <div className="mt-6 grid gap-8 lg:grid-cols-[1.5fr_1fr]">
+        <div>
+          <div className="flex flex-wrap items-center gap-2">
+            <AvailabilityBadge availability={listing.availability} />
+            <FreshnessBadge lastConfirmed={listing.last_confirmed_at} availability={listing.availability} />
+            <span className="badge bg-stone-100 text-stone-600">Ref {listingRef(listing.id)}</span>
           </div>
+          <h1 className="mt-3 text-2xl font-bold tracking-tight md:text-3xl">{listing.title}</h1>
+          <p className="mt-1 text-stone-600">
+            {TYPE_LABELS[listing.accommodation_type]} · {listing.area?.name ?? listing.area_other} · {listing.location_detail}
+          </p>
+          {listing.distance_note && <p className="mt-1 text-sm text-stone-500">📍 {listing.distance_note} (provider's estimate)</p>}
 
           <section className="mt-6">
             <h2 className="text-lg font-semibold">Room options & prices</h2>
-            <div className="mt-2 overflow-hidden rounded-xl border border-stone-200 bg-white">
-              <table className="w-full text-left text-sm">
-                <thead className="bg-stone-50 text-stone-600">
-                  <tr>
-                    <th className="px-4 py-2 font-medium">Room</th>
-                    <th className="px-4 py-2 font-medium">Price per person</th>
-                    <th className="hidden px-4 py-2 font-medium sm:table-cell">Beds free</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rooms.map((r) => (
-                    <tr key={r.id} className="border-t border-stone-100">
-                      <td className="px-4 py-3">
-                        <div className="font-medium">{r.label}</div>
-                        <div className="text-xs text-stone-500">{r.occupants} per room</div>
-                      </td>
-                      <td className="px-4 py-3 font-semibold text-brand-900">{formatPrice(r)}</td>
-                      <td className="hidden px-4 py-3 sm:table-cell">{r.available_beds ?? '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <p className="text-sm text-stone-500">Prices are per person.</p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {rooms.map((r) => (
+                <div key={r.id} className="card flex flex-col gap-1 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="font-semibold">{r.label}</p>
+                      <p className="text-xs text-stone-500">
+                        {r.occupants} {r.occupants === 1 ? 'person' : 'people'} per room
+                        {r.available_beds !== null && ` · ${r.available_beds} bed${r.available_beds === 1 ? '' : 's'} free`}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-lg font-bold text-brand-900">{formatPrice(r)}</p>
+                  {r.id && roomPhotoCount(r.id) > 0 && (
+                    <button className="mt-1 self-start text-sm font-medium text-brand-800 underline" onClick={() => showRoomPhotos(r.id!)}>
+                      See {roomPhotoCount(r.id)} photo{roomPhotoCount(r.id) === 1 ? '' : 's'} of this room
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
             <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
-              <div className="card p-3">
+              <div className="rounded-xl bg-stone-100 p-3">
                 <dt className="text-stone-500">Utilities (water, electricity)</dt>
                 <dd className="font-medium">
                   {listing.utilities_included === true
@@ -167,12 +253,12 @@ export default function ListingDetail() {
                       : 'Not stated — ask the provider'}
                 </dd>
               </div>
-              <div className="card p-3">
+              <div className="rounded-xl bg-stone-100 p-3">
                 <dt className="text-stone-500">Advance payment asked</dt>
                 <dd className="font-medium">{listing.advance_note || 'Not stated — ask the provider'}</dd>
               </div>
               {listing.additional_charges && (
-                <div className="card p-3 sm:col-span-2">
+                <div className="rounded-xl bg-stone-100 p-3 sm:col-span-2">
                   <dt className="text-stone-500">Other compulsory charges</dt>
                   <dd className="font-medium">{listing.additional_charges}</dd>
                 </div>
@@ -180,17 +266,18 @@ export default function ListingDetail() {
             </dl>
           </section>
 
-          <section className="mt-6">
+          <section className="mt-8">
             <h2 className="text-lg font-semibold">About this place</h2>
-            <p className="mt-2 whitespace-pre-line text-stone-700">{listing.description}</p>
+            <p className="mt-2 whitespace-pre-line leading-relaxed text-stone-700">{listing.description}</p>
           </section>
 
           {facilityNames.length > 0 && (
-            <section className="mt-6">
+            <section className="mt-8">
               <h2 className="text-lg font-semibold">Facilities</h2>
-              <ul className="mt-2 flex flex-wrap gap-2">
+              <ul className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {facilityNames.map((f) => (
-                  <li key={f.id} className="badge bg-white px-3 py-1 text-sm text-stone-700 ring-1 ring-stone-200">
+                  <li key={f.id} className="flex items-center gap-2 text-sm text-stone-700">
+                    <span className="flex h-6 w-6 items-center justify-center rounded-full bg-brand-50 text-xs text-brand-800">✓</span>
                     {f.name}
                   </li>
                 ))}
@@ -201,13 +288,20 @@ export default function ListingDetail() {
 
         <aside className="space-y-4 lg:sticky lg:top-20 lg:self-start">
           <div className="card p-5">
-            <p className="text-sm text-stone-500">Listed by</p>
-            <p className="text-lg font-semibold">{provider?.display_name ?? 'Provider'}</p>
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-full bg-brand-100 text-lg font-bold text-brand-900">
+                {(provider?.display_name ?? 'P').slice(0, 1).toUpperCase()}
+              </div>
+              <div>
+                <p className="text-xs text-stone-500">Listed by</p>
+                <p className="font-semibold">{provider?.display_name ?? 'Provider'}</p>
+              </div>
+            </div>
             {provider && (
-              <div className="mt-1 flex flex-wrap gap-2 text-xs">
+              <div className="mt-3 flex flex-wrap gap-2 text-xs">
                 <span className="badge bg-stone-100 text-stone-700">{PROVIDER_TYPE_LABELS[provider.provider_type]}</span>
                 {provider.phone_verified ? (
-                  <span className="badge bg-brand-100 text-brand-800">✓ Phone verified by Aframora</span>
+                  <span className="badge bg-sky-100 text-sky-800">✓ Phone verified by Aframora</span>
                 ) : (
                   <span className="badge bg-stone-100 text-stone-500">Phone not yet verified</span>
                 )}
@@ -218,29 +312,14 @@ export default function ListingDetail() {
                 )}
               </div>
             )}
-            <p className="mt-3 text-xs text-stone-500">Last confirmed: {formatDate(listing.last_confirmed_at)}</p>
-
+            <p className="mt-3 text-xs text-stone-500">Availability last confirmed {formatDate(listing.last_confirmed_at)}</p>
             {provider && isLive && (
-              <div className="mt-4 grid gap-2">
-                {whatsapp && (
-                  <a
-                    href={whatsappLink(whatsapp, listing)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn bg-[#25D366] text-white hover:brightness-95"
-                    onClick={() => trackContact(listing.id, 'whatsapp')}
-                  >
-                    Chat on WhatsApp
-                  </a>
-                )}
-                <a
-                  href={`tel:+${internationalNumber(provider.phone)}`}
-                  className="btn btn-secondary"
-                  onClick={() => trackContact(listing.id, 'phone')}
-                >
-                  Call {provider.phone}
-                </a>
-              </div>
+              <>
+                <div className="mt-4 hidden gap-2 lg:flex">{contactButtons}</div>
+                <p className="mt-2 hidden text-xs text-stone-500 lg:block">
+                  Mention ref {listingRef(listing.id)} when you get in touch.
+                </p>
+              </>
             )}
           </div>
 
@@ -269,6 +348,93 @@ export default function ListingDetail() {
             </div>
           )}
         </aside>
+      </div>
+
+      {/* Mobile contact bar */}
+      {provider && isLive && (
+        <div className="fixed inset-x-0 bottom-0 z-30 border-t border-stone-200 bg-white/95 p-3 backdrop-blur lg:hidden">
+          <div className="mx-auto flex max-w-6xl items-center gap-2">
+            <div className="mr-1 min-w-0">
+              <p className="truncate text-xs text-stone-500">{rooms.length > 1 ? 'From' : 'Price'}</p>
+              <p className="truncate text-sm font-bold text-brand-900">{rooms[0] ? formatPrice([...rooms].sort((a, b) => a.price_ghs - b.price_ghs)[0]) : ''}</p>
+            </div>
+            <div className="flex flex-1 gap-2">{contactButtons}</div>
+          </div>
+        </div>
+      )}
+
+      {lightbox !== null && shown[lightbox] && (
+        <Lightbox photos={shown} index={lightbox} onIndex={setLightbox} onClose={() => setLightbox(null)} />
+      )}
+    </div>
+  );
+}
+
+function FilterChip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      onClick={onClick}
+      className={`shrink-0 rounded-full border px-3 py-1 text-xs font-medium ${on ? 'border-brand-800 bg-brand-800 text-white' : 'border-stone-300 bg-white text-stone-700'}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Lightbox({
+  photos,
+  index,
+  onIndex,
+  onClose,
+}: {
+  photos: ListingPhoto[];
+  index: number;
+  onIndex: (i: number) => void;
+  onClose: () => void;
+}) {
+  const [touchX, setTouchX] = useState<number | null>(null);
+  const p = photos[index];
+  const go = (d: number) => onIndex((index + d + photos.length) % photos.length);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-black/95 text-white"
+      role="dialog"
+      aria-modal="true"
+      onTouchStart={(e) => setTouchX(e.touches[0].clientX)}
+      onTouchEnd={(e) => {
+        if (touchX === null) return;
+        const dx = e.changedTouches[0].clientX - touchX;
+        if (Math.abs(dx) > 50) go(dx < 0 ? 1 : -1);
+        setTouchX(null);
+      }}
+    >
+      <div className="flex items-center justify-between p-3 text-sm">
+        <span>
+          {index + 1} / {photos.length} · {p.caption ?? PHOTO_CATEGORY_LABELS[p.category]}
+        </span>
+        <button onClick={onClose} className="rounded-full bg-white/10 px-3 py-1.5" aria-label="Close">
+          ✕
+        </button>
+      </div>
+      <div className="relative flex flex-1 items-center justify-center overflow-hidden">
+        <img src={photoUrl(p, 1600)} alt="" className="max-h-full max-w-full object-contain" />
+        {photos.length > 1 && (
+          <>
+            <button onClick={() => go(-1)} className="absolute left-2 rounded-full bg-white/15 px-4 py-3 text-2xl" aria-label="Previous">
+              ‹
+            </button>
+            <button onClick={() => go(1)} className="absolute right-2 rounded-full bg-white/15 px-4 py-3 text-2xl" aria-label="Next">
+              ›
+            </button>
+          </>
+        )}
+      </div>
+      <div className="flex gap-2 overflow-x-auto p-3">
+        {photos.map((ph, i) => (
+          <button key={ph.id} onClick={() => onIndex(i)} className={`shrink-0 overflow-hidden rounded ${i === index ? 'ring-2 ring-accent' : 'opacity-60'}`}>
+            <img src={photoUrl(ph, 160)} alt="" className="h-12 w-16 object-cover" loading="lazy" />
+          </button>
+        ))}
       </div>
     </div>
   );

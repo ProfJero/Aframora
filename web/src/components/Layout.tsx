@@ -1,15 +1,14 @@
-import { useState } from 'react';
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useEffect, useState } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { trackEvent } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { Toaster } from './ui';
 
 function Logo() {
   return (
     <Link to="/" className="flex items-center gap-2 font-extrabold tracking-tight text-brand-900">
       <img src="/favicon.svg" alt="" className="h-8 w-8" />
       <span className="text-lg">Aframora</span>
-      <span className="hidden rounded bg-accent px-1.5 py-0.5 text-[10px] font-bold uppercase text-brand-900 sm:inline">
-        UCC
-      </span>
     </Link>
   );
 }
@@ -18,9 +17,16 @@ export default function Layout() {
   const { session, profile, signOut } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  const location = useLocation();
+
+  // Anonymous page-view counter for the owner dashboard (listing pages send their own event).
+  useEffect(() => {
+    if (!location.pathname.startsWith('/listing/')) trackEvent('page_view');
+    window.scrollTo(0, 0);
+  }, [location.pathname]);
 
   const linkClass = ({ isActive }: { isActive: boolean }) =>
-    `block rounded-lg px-3 py-2 text-sm font-medium ${isActive ? 'bg-brand-50 text-brand-900' : 'text-stone-700 hover:bg-stone-100'}`;
+    `block whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium ${isActive ? 'bg-brand-50 text-brand-900' : 'text-stone-700 hover:bg-stone-100'}`;
 
   const links = (
     <>
@@ -28,7 +34,7 @@ export default function Layout() {
         Find accommodation
       </NavLink>
       <NavLink to="/safety" className={linkClass} onClick={() => setOpen(false)}>
-        Safety & how it works
+        How it works
       </NavLink>
       {profile?.role === 'provider' || profile?.role === 'admin' ? (
         <NavLink to="/provider" className={linkClass} onClick={() => setOpen(false)}>
@@ -41,7 +47,7 @@ export default function Layout() {
       )}
       {profile?.role === 'admin' && (
         <NavLink to="/admin" className={linkClass} onClick={() => setOpen(false)}>
-          Admin
+          Dashboard
         </NavLink>
       )}
       {session ? (
@@ -87,11 +93,15 @@ export default function Layout() {
         <Outlet />
       </main>
 
+      <Toaster />
       <footer className="mt-16 border-t border-stone-200 bg-white">
         <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 text-sm text-stone-600 md:grid-cols-3">
           <div>
             <Logo />
-            <p className="mt-2">Student accommodation around the University of Cape Coast. Free for students.</p>
+            <p className="mt-2">
+              Verified student accommodation near your campus. Free for students. Now live around the University of
+              Cape Coast.
+            </p>
           </div>
           <div>
             <p className="font-semibold text-stone-900">Aframora never collects rent or deposits.</p>

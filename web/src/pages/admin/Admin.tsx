@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, FreshnessBadge, PageTitle, Spinner, StatusBadge } from '../../components/ui';
+import { Alert, FreshnessBadge, PageTitle, Spinner, StatusBadge, toast } from '../../components/ui';
 import {
   PROVIDER_TYPE_LABELS,
   REPORT_REASON_LABELS,
@@ -20,75 +20,65 @@ import {
   type ReportReason,
 } from '../../lib/types';
 import { useLookups } from '../../lib/useLookups';
+import { useAuth } from '../../lib/auth';
+import { ActivityPanel, OverviewPanel, UsersPanel } from './Overview';
 
-type Tab = 'review' | 'listings' | 'reports' | 'providers' | 'settings';
-
-interface Stats {
-  listings_by_status: Partial<Record<ModerationStatus, number>>;
-  live_fresh: number;
-  providers: number;
-  open_reports: number;
-  contacts_7d: number;
-  avg_review_hours: number | null;
-}
+type Tab = 'overview' | 'review' | 'listings' | 'reports' | 'providers' | 'users' | 'activity' | 'settings';
 
 export default function Admin() {
-  const [tab, setTab] = useState<Tab>('review');
-  const [stats, setStats] = useState<Stats | null>(null);
+  const { session } = useAuth();
+  const [tab, setTab] = useState<Tab>('overview');
+  const [counts, setCounts] = useState<{ pending: number; reports: number }>({ pending: 0, reports: 0 });
 
-  const loadStats = useCallback(() => {
-    supabase.rpc('admin_stats').then(({ data }) => setStats(data as Stats));
+  const loadCounts = useCallback(async () => {
+    const [p, r] = await Promise.all([
+      supabase.from('listings').select('id', { count: 'exact', head: true }).eq('moderation_status', 'pending_review'),
+      supabase.from('reports').select('id', { count: 'exact', head: true }).in('status', ['open', 'investigating']),
+    ]);
+    setCounts({ pending: p.count ?? 0, reports: r.count ?? 0 });
   }, []);
-  useEffect(loadStats, [loadStats]);
+  useEffect(() => {
+    loadCounts();
+  }, [loadCounts]);
 
-  const tabs: [Tab, string][] = [
-    ['review', `Review queue${stats?.listings_by_status.pending_review ? ` (${stats.listings_by_status.pending_review})` : ''}`],
-    ['reports', `Reports${stats?.open_reports ? ` (${stats.open_reports})` : ''}`],
+  const tabs: [Tab, string, number?][] = [
+    ['overview', 'Overview'],
+    ['review', 'Review queue', counts.pending],
+    ['reports', 'Reports', counts.reports],
     ['listings', 'All listings'],
     ['providers', 'Providers'],
+    ['users', 'Users'],
+    ['activity', 'Activity'],
     ['settings', 'Areas & settings'],
   ];
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
-      <PageTitle title="Admin" subtitle="Moderation, reports and platform settings" />
+      <PageTitle title="Owner dashboard" subtitle="Platform health, moderation, users and settings" />
 
-      {stats && (
-        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-5">
-          <Stat label="Live & fresh listings" value={stats.live_fresh} />
-          <Stat label="Pending review" value={stats.listings_by_status.pending_review ?? 0} />
-          <Stat label="Open reports" value={stats.open_reports} />
-          <Stat label="Contact clicks (7 days)" value={stats.contacts_7d} />
-          <Stat label="Avg. review time" value={stats.avg_review_hours === null ? '—' : `${stats.avg_review_hours} h`} />
+      <div className="sticky top-[57px] z-20 -mx-4 mb-6 overflow-x-auto border-b border-stone-200 bg-stone-50/95 px-4 backdrop-blur">
+        <div className="flex gap-1">
+          {tabs.map(([t, label, n]) => (
+            <button
+              key={t}
+              onClick={() => setTab(t)}
+              className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium ${tab === t ? 'border-brand-800 text-brand-900' : 'border-transparent text-stone-600 hover:text-stone-900'}`}
+            >
+              {label}
+              {!!n && <span className="rounded-full bg-amber-400 px-1.5 text-xs font-bold text-stone-900">{n}</span>}
+            </button>
+          ))}
         </div>
-      )}
-
-      <div className="mb-6 flex flex-wrap gap-1 border-b border-stone-200">
-        {tabs.map(([t, label]) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${tab === t ? 'border-brand-800 text-brand-900' : 'border-transparent text-stone-600'}`}
-          >
-            {label}
-          </button>
-        ))}
       </div>
 
-      {tab === 'review' && <ListingsPanel statuses={['pending_review']} onChange={loadStats} expanded />}
-      {tab === 'listings' && <ListingsPanel statuses={null} onChange={loadStats} />}
-      {tab === 'reports' && <ReportsPanel onChange={loadStats} />}
+      {tab === 'overview' && <OverviewPanel onGo={setTab} />}
+      {tab === 'review' && <ListingsPanel statuses={['pending_review']} onChange={loadCounts} expanded />}
+      {tab === 'listings' && <ListingsPanel statuses={null} onChange={loadCounts} />}
+      {tab === 'reports' && <ReportsPanel onChange={loadCounts} />}
       {tab === 'providers' && <ProvidersPanel />}
+      {tab === 'users' && <UsersPanel myId={session?.user.id} />}
+      {tab === 'activity' && <ActivityPanel />}
       {tab === 'settings' && <SettingsPanel />}
-    </div>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: number | string }) {
-  return (
-    <div className="card p-3">
-      <div className="text-2xl font-bold text-brand-900">{value}</div>
-      <div className="text-xs text-stone-600">{label}</div>
     </div>
   );
 }
@@ -157,6 +147,7 @@ function AdminListing({ listing: l, expanded, onDone }: { listing: ListingFull; 
     setBusy(false);
     if (error) return setError(errorMessage(error));
     setReason('');
+    toast(`Done: ${action.replace('_', ' ')}`);
     onDone();
   };
 
@@ -189,8 +180,8 @@ function AdminListing({ listing: l, expanded, onDone }: { listing: ListingFull; 
           {photos.length > 0 && (
             <div className="flex gap-2 overflow-x-auto">
               {photos.map((p) => (
-                <a key={p.id} href={photoUrl(p.storage_path)} target="_blank" rel="noreferrer">
-                  <img src={photoUrl(p.storage_path)} alt="" className="h-28 w-40 shrink-0 rounded object-cover" />
+                <a key={p.id} href={photoUrl(p, 1600)} target="_blank" rel="noreferrer">
+                  <img src={photoUrl(p, 400)} alt="" className="h-28 w-40 shrink-0 rounded object-cover" />
                 </a>
               ))}
             </div>
@@ -479,7 +470,7 @@ function SettingsPanel() {
         {msg && <Alert kind={msg.kind}>{msg.text}</Alert>}
       </div>
       <div className="card space-y-3 p-5">
-        <h2 className="font-semibold">UCC areas</h2>
+        <h2 className="font-semibold">Areas</h2>
         <div className="flex gap-2">
           <input className="input" placeholder="New area name" value={newArea} onChange={(e) => setNewArea(e.target.value)} />
           <button className="btn btn-primary" onClick={addArea}>Add</button>

@@ -5,6 +5,10 @@
  *   GET  /health          liveness check
  *   POST /v1/reports      student reports a listing (validated, rate-limited per hashed IP)
  *   POST /v1/contacts     records a WhatsApp/phone click (privacy-friendly, no personal data)
+ *   POST /v1/events       page/search/listing views (no IPs stored; daily-rotating visitor hash)
+ *   GET  /v1/media/config whether Cloudinary uploads are configured
+ *   POST /v1/media/sign   signed Cloudinary upload params for a listing the caller owns
+ *   POST /v1/media/delete deletes a listing photo's Cloudinary asset (owner or admin)
  *   cron (daily)          flags listings whose availability has not been reconfirmed
  *
  * It talks to Supabase with the publishable key and calls api_* database
@@ -17,7 +21,14 @@ export interface Env {
   ALLOWED_ORIGINS: string;
   API_TOKEN: string;
   IP_HASH_SALT: string;
+  // Cloudinary (all three set as Worker secrets in the Cloudflare dashboard)
+  CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
 }
+
+const EVENTS = new Set(['page_view', 'search', 'listing_view']);
+const ALLOWED_FORMATS = 'jpg,jpeg,png,webp,heic';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REPORT_REASONS = new Set([
@@ -56,7 +67,7 @@ function corsHeaders(origin: string | null): Record<string, string> {
   return {
     'Access-Control-Allow-Origin': origin,
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Max-Age': '86400',
     Vary: 'Origin',
   };
@@ -120,6 +131,127 @@ async function rpc(env: Env, fn: string, args: Record<string, unknown>): Promise
   return text ? JSON.parse(text) : null;
 }
 
+async function sha1Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(input));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/* ---------------------------- analytics ---------------------------- */
+
+async function handleEvent(request: Request, env: Env): Promise<Record<string, unknown> | null> {
+  const ua = request.headers.get('User-Agent') ?? '';
+  if (/bot|crawl|spider|preview|headless/i.test(ua)) return null; // don't count robots
+  const body = await readJson(request);
+  const event = body.event;
+  if (typeof event !== 'string' || !EVENTS.has(event)) throw new HttpError(400, 'Invalid event');
+  const listing = typeof body.listing_id === 'string' && UUID_RE.test(body.listing_id) ? body.listing_id : null;
+  const area = Number.isInteger(body.area_id) ? (body.area_id as number) : null;
+  let referrer: string | null = null;
+  if (typeof body.referrer === 'string' && body.referrer) {
+    try {
+      const host = new URL(body.referrer).hostname.replace(/^www\./, '');
+      if (!/aframora\.pages\.dev$/.test(host)) referrer = host;
+    } catch {
+      /* ignore */
+    }
+  }
+  const ip = request.headers.get('CF-Connecting-IP') ?? '';
+  const day = new Date().toISOString().slice(0, 10);
+  // Rotates daily, cannot be reversed to an IP, and is never stored with anything personal.
+  const visitor = (await sha256Hex(`${env.IP_HASH_SALT}:${day}:${ip}:${ua}`)).slice(0, 32);
+  return {
+    p_event: event,
+    p_path: typeof body.path === 'string' ? body.path.slice(0, 200) : null,
+    p_listing: listing,
+    p_area: area,
+    p_referrer: referrer,
+    p_device: /Mobi|Android|iPhone/i.test(ua) ? 'mobile' : 'desktop',
+    p_visitor: visitor,
+  };
+}
+
+/* ------------------------------ media ------------------------------ */
+
+function cloudinaryReady(env: Env): boolean {
+  return !!(env.CLOUDINARY_CLOUD_NAME && env.CLOUDINARY_API_KEY && env.CLOUDINARY_API_SECRET);
+}
+
+/** Verifies the caller's Supabase session and that they own the listing (or are an admin). */
+async function requireListingAccess(request: Request, env: Env, listingId: string): Promise<string> {
+  const auth = request.headers.get('Authorization');
+  if (!auth?.startsWith('Bearer ')) throw new HttpError(401, 'Please sign in again');
+  const headers = { apikey: env.SUPABASE_PUBLISHABLE_KEY, Authorization: auth };
+  const userRes = await fetch(`${env.SUPABASE_URL}/auth/v1/user`, { headers });
+  if (!userRes.ok) throw new HttpError(401, 'Please sign in again');
+  const user = (await userRes.json()) as { id: string };
+  // Row-level security means this only returns the listing to its owner or an admin.
+  const res = await fetch(
+    `${env.SUPABASE_URL}/rest/v1/listings?id=eq.${listingId}&select=id,provider_id,moderation_status`,
+    { headers },
+  );
+  const rows = (await res.json()) as { id: string; provider_id: string; moderation_status: string }[];
+  const listing = rows[0];
+  if (!listing) throw new HttpError(404, 'Listing not found');
+  if (listing.provider_id !== user.id) {
+    const prof = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?id=eq.${user.id}&select=role`, { headers });
+    const role = ((await prof.json()) as { role: string }[])[0]?.role;
+    if (role !== 'admin') throw new HttpError(403, 'Not your listing');
+  }
+  if (['suspended', 'removed'].includes(listing.moderation_status)) throw new HttpError(403, 'Listing is locked');
+  return user.id;
+}
+
+async function signParams(params: Record<string, string>, secret: string): Promise<string> {
+  const toSign = Object.keys(params)
+    .sort()
+    .map((k) => `${k}=${params[k]}`)
+    .join('&');
+  return sha1Hex(toSign + secret);
+}
+
+async function handleSign(request: Request, env: Env): Promise<unknown> {
+  if (!cloudinaryReady(env)) throw new HttpError(503, 'Media uploads are not configured yet');
+  const body = await readJson(request);
+  const listingId = body.listing_id;
+  if (typeof listingId !== 'string' || !UUID_RE.test(listingId)) throw new HttpError(400, 'Invalid listing_id');
+  await requireListingAccess(request, env, listingId);
+  const params = {
+    allowed_formats: ALLOWED_FORMATS,
+    folder: `aframora/listings/${listingId}`,
+    tags: `aframora,listing_${listingId}`,
+    timestamp: String(Math.floor(Date.now() / 1000)),
+  };
+  return {
+    ...params,
+    cloud_name: env.CLOUDINARY_CLOUD_NAME,
+    api_key: env.CLOUDINARY_API_KEY,
+    signature: await signParams(params, env.CLOUDINARY_API_SECRET!),
+  };
+}
+
+async function handleMediaDelete(request: Request, env: Env): Promise<unknown> {
+  if (!cloudinaryReady(env)) throw new HttpError(503, 'Media uploads are not configured yet');
+  const body = await readJson(request);
+  const listingId = body.listing_id;
+  const publicId = body.public_id;
+  if (typeof listingId !== 'string' || !UUID_RE.test(listingId)) throw new HttpError(400, 'Invalid listing_id');
+  if (typeof publicId !== 'string' || !publicId.startsWith(`aframora/listings/${listingId}/`)) {
+    throw new HttpError(400, 'Invalid public_id');
+  }
+  await requireListingAccess(request, env, listingId);
+  const params = { public_id: publicId, timestamp: String(Math.floor(Date.now() / 1000)) };
+  const form = new FormData();
+  Object.entries(params).forEach(([k, v]) => form.append(k, v));
+  form.append('api_key', env.CLOUDINARY_API_KEY!);
+  form.append('signature', await signParams(params, env.CLOUDINARY_API_SECRET!));
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${env.CLOUDINARY_CLOUD_NAME}/image/destroy`, {
+    method: 'POST',
+    body: form,
+  });
+  const out = (await res.json()) as { result?: string };
+  return { ok: res.ok, result: out.result ?? 'error' };
+}
+
 async function handleReport(request: Request, env: Env): Promise<unknown> {
   const body = await readJson(request);
   const listingId = body.listing_id;
@@ -160,7 +292,15 @@ export default {
 
     try {
       if (url.pathname === '/health' && request.method === 'GET') {
-        return json({ ok: true, service: 'aframora-api', time: new Date().toISOString() }, 200, origin);
+        return json(
+          { ok: true, service: 'aframora-api', cloudinary: cloudinaryReady(env), time: new Date().toISOString() },
+          200,
+          origin,
+        );
+      }
+
+      if (url.pathname === '/v1/media/config' && request.method === 'GET') {
+        return json({ cloudinary: cloudinaryReady(env), cloud_name: env.CLOUDINARY_CLOUD_NAME ?? null }, 200, origin);
       }
 
       // Browser writes must come from the Aframora site.
@@ -168,6 +308,20 @@ export default {
 
       if (url.pathname === '/v1/reports' && request.method === 'POST') {
         return json(await handleReport(request, env), 201, origin);
+      }
+
+      if (url.pathname === '/v1/media/sign' && request.method === 'POST') {
+        return json(await handleSign(request, env), 200, origin);
+      }
+
+      if (url.pathname === '/v1/media/delete' && request.method === 'POST') {
+        return json(await handleMediaDelete(request, env), 200, origin);
+      }
+
+      if (url.pathname === '/v1/events' && request.method === 'POST') {
+        const args = await handleEvent(request, env);
+        if (args) ctx.waitUntil(rpc(env, 'api_track_event', args).catch((e) => console.error('event', e)));
+        return new Response(null, { status: 202, headers: corsHeaders(origin) });
       }
 
       if (url.pathname === '/v1/contacts' && request.method === 'POST') {

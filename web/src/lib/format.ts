@@ -1,4 +1,5 @@
 import type {
+  PhotoCategory,
   AccommodationType,
   Availability,
   ListingFull,
@@ -109,4 +110,23 @@ export function internationalNumber(phone: string): string {
 export function whatsappLink(phone: string, listing: { id: string; title: string }): string {
   const text = `Hello, I found your listing "${listing.title}" on Aframora (ref ${listingRef(listing.id)}). Is it still available?`;
   return `https://wa.me/${internationalNumber(phone)}?text=${encodeURIComponent(text)}`;
+}
+
+export const PHOTO_CATEGORY_LABELS: Record<PhotoCategory, string> = {
+  building: 'Building & outside',
+  room: 'Rooms',
+  washroom: 'Washroom',
+  kitchen: 'Kitchen',
+  common_area: 'Common areas',
+  surroundings: 'Surroundings',
+  other: 'Other',
+};
+
+export function timeAgo(iso: string): string {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  return d === 1 ? 'yesterday' : d < 30 ? `${d} days ago` : formatDate(iso);
 }

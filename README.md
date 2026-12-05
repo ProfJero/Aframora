@@ -1,14 +1,15 @@
-# Aframora — UCC student accommodation marketplace
+# Aframora — student accommodation marketplace
 
-Students find hostels, single rooms, shared rooms and student apartments around the
-University of Cape Coast. Landlords and hostel managers list for free; every listing is
+Students find hostels, single rooms, shared rooms and student apartments near their campus,
+starting with the University of Cape Coast. Landlords and hostel managers list for free; every listing is
 reviewed before it goes live and must be reconfirmed regularly to stay visible.
 
 | Part | Where it runs | Folder |
 |------|---------------|--------|
 | Web app (students, providers, admins) | Cloudflare Pages — https://aframora.pages.dev | `web/` |
-| API worker (reports, contact counts, daily freshness job) | Cloudflare Workers — https://aframora-api.aframora.workers.dev | `worker/` |
-| Database, auth, photo storage | Supabase (Postgres + RLS) | `supabase/migrations/` |
+| API worker (reports, contact counts, analytics events, Cloudinary signing, daily freshness job) | Cloudflare Workers — https://aframora-api.aframora.workers.dev | `worker/` |
+| Database, auth, fallback photo storage | Supabase (Postgres + RLS) |
+| Listing photos | Cloudinary (signed direct uploads; resized on delivery) | — | `supabase/migrations/` |
 
 ## What is in this first version
 
@@ -74,9 +75,44 @@ npx wrangler secret put API_TOKEN
 npx wrangler secret put IP_HASH_SALT
 ```
 
+## Photos (Cloudinary)
+
+Providers upload photos in the listing editor, tagged by category (building, rooms, washroom,
+kitchen, common areas, surroundings) and optionally linked to a room option. The browser
+compresses each image, asks the worker for a signed upload (the worker checks the user owns
+the listing), and uploads straight to Cloudinary into `aframora/listings/<listing id>/`.
+Pages request resized WebP/AVIF versions (`f_auto,q_auto,w_…`) to keep data use low.
+
+To switch it on, add three **encrypted** variables to the `aframora-api` Worker
+(Cloudflare dashboard → Workers & Pages → aframora-api → Settings → Variables and Secrets),
+taken from the Cloudinary console dashboard:
+
+- `CLOUDINARY_CLOUD_NAME`
+- `CLOUDINARY_API_KEY`
+- `CLOUDINARY_API_SECRET`
+
+or `npx wrangler secret put CLOUDINARY_API_SECRET` (etc.) from `worker/`. Check with
+`https://aframora-api.aframora.workers.dev/health` (`"cloudinary": true`). Until then uploads
+go to Supabase Storage automatically, and existing photos keep working after the switch.
+
+## Owner dashboard
+
+`/admin` (admins only) has:
+
+- **Overview** — visitors, listing views, contacts, sign-ups and new listings for 7/30/90 days
+  with change vs the previous period; daily charts (each with a table view); listings by status;
+  freshness; contact channels; devices; per-area supply, median price and demand; top listings;
+  traffic sources. Visitor counts use a daily-rotating anonymous hash; no IPs or cookies are stored.
+- **Review queue**, **Reports**, **All listings**, **Providers** — moderation.
+- **Users** — search everyone, change roles (logged; you can't change your own).
+- **Activity** — feed of sign-ups, submissions, moderation decisions and reports.
+- **Areas & settings** — add/hide areas, freshness rules, rate limits.
+
 ## Making someone an admin
 
-After they sign up, run in the Supabase SQL editor:
+From the dashboard: **Users** tab → change their role to Admin. Or
+
+after they sign up, run in the Supabase SQL editor:
 
 ```sql
 update public.profiles set role = 'admin'

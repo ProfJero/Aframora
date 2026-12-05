@@ -71,10 +71,20 @@ export interface RoomType {
   sort_order: number;
 }
 
+export type PhotoCategory = 'building' | 'room' | 'washroom' | 'kitchen' | 'common_area' | 'surroundings' | 'other';
+
 export interface ListingPhoto {
   id: string;
   listing_id: string;
-  storage_path: string;
+  storage: 'supabase' | 'cloudinary';
+  storage_path: string | null;
+  public_id: string | null;
+  url: string | null;
+  width: number | null;
+  height: number | null;
+  category: PhotoCategory;
+  room_type_id: string | null;
+  caption: string | null;
   sort_order: number;
 }
 

@@ -10,8 +10,21 @@ export const supabase = createClient(url, key, {
 export const PHOTO_BUCKET = 'listing-photos';
 export const API_URL = import.meta.env.VITE_API_URL as string;
 
-export function photoUrl(path: string): string {
-  return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(path).data.publicUrl;
+export interface PhotoRef {
+  storage?: 'supabase' | 'cloudinary';
+  storage_path?: string | null;
+  url?: string | null;
+}
+
+/**
+ * Public URL for a listing photo. Cloudinary photos are resized and converted
+ * (WebP/AVIF, auto quality) on delivery, which keeps pages light on mobile data.
+ */
+export function photoUrl(photo: PhotoRef, width = 800): string {
+  if (photo.storage === 'cloudinary' && photo.url) {
+    return photo.url.replace('/image/upload/', `/image/upload/f_auto,q_auto,c_limit,w_${width}/`);
+  }
+  return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(photo.storage_path ?? '').data.publicUrl;
 }
 
 /** Turn a Supabase/PostgREST error into a readable message. */

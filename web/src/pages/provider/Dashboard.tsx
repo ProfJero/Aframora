@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Alert, FreshnessBadge, PageTitle, Spinner, StatusBadge } from '../../components/ui';
+import { Alert, EmptyState, FreshnessBadge, PageTitle, Spinner, StatusBadge, toast } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import {
   AVAILABILITY_LABELS,
@@ -20,7 +20,7 @@ export default function ProviderDashboard() {
   const { provider, session } = useAuth();
   const [editingProfile, setEditingProfile] = useState(false);
   const [listings, setListings] = useState<ListingFull[] | null>(null);
-  const [clicks, setClicks] = useState<Record<string, number>>({});
+  const [stats, setStats] = useState<Record<string, { views: number; contacts: number }>>({});
   const [message, setMessage] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   const load = useCallback(async () => {
@@ -32,11 +32,12 @@ export default function ProviderDashboard() {
       .order('updated_at', { ascending: false });
     if (error) setMessage({ kind: 'error', text: errorMessage(error) });
     setListings((data as unknown as ListingFull[]) ?? []);
-    const since = new Date(Date.now() - 30 * 86_400_000).toISOString();
-    const { data: c } = await supabase.from('contact_clicks').select('listing_id').gte('created_at', since).limit(5000);
-    const counts: Record<string, number> = {};
-    (c ?? []).forEach((r: { listing_id: string }) => (counts[r.listing_id] = (counts[r.listing_id] ?? 0) + 1));
-    setClicks(counts);
+    const { data: st } = await supabase.rpc('my_listing_stats', { p_days: 30 });
+    const out: Record<string, { views: number; contacts: number }> = {};
+    ((st ?? []) as { listing_id: string; views: number; contacts: number }[]).forEach(
+      (r) => (out[r.listing_id] = { views: Number(r.views), contacts: Number(r.contacts) }),
+    );
+    setStats(out);
   }, [session]);
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export default function ProviderDashboard() {
     setMessage(null);
     const { error } = await fn();
     if (error) setMessage({ kind: 'error', text: errorMessage(error) });
-    else setMessage({ kind: 'success', text: success });
+    else toast(success);
     await load();
   };
 
@@ -106,11 +107,19 @@ export default function ProviderDashboard() {
         </div>
       )}
 
-      <div className="mb-6 flex flex-wrap gap-2 text-sm">
+      {listings && listings.length > 0 && (
+        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <StatCard label="Live listings" value={counts.published ?? 0} />
+          <StatCard label="Waiting for review" value={counts.pending_review ?? 0} />
+          <StatCard label="Views (30 days)" value={Object.values(stats).reduce((a, b) => a + b.views, 0)} />
+          <StatCard label="Contacts (30 days)" value={Object.values(stats).reduce((a, b) => a + b.contacts, 0)} hint="WhatsApp + call taps" />
+        </div>
+      )}
+      <div className="mb-4 flex flex-wrap gap-2 text-xs">
         {(Object.keys(STATUS_LABELS) as ModerationStatus[])
           .filter((s) => counts[s])
           .map((s) => (
-            <span key={s} className="rounded-lg border border-stone-200 bg-white px-3 py-1.5">
+            <span key={s} className="rounded-full border border-stone-200 bg-white px-2.5 py-1">
               {STATUS_LABELS[s]}: <strong>{counts[s]}</strong>
             </span>
           ))}
@@ -118,10 +127,12 @@ export default function ProviderDashboard() {
 
       {!listings && <Spinner />}
       {listings?.length === 0 && (
-        <div className="card p-8 text-center">
-          <p className="font-semibold">You have no listings yet.</p>
-          <Link to="/provider/listings/new" className="btn btn-primary mt-4">Add your first listing</Link>
-        </div>
+        <EmptyState
+          title="You have no listings yet"
+          action={<Link to="/provider/listings/new" className="btn btn-primary">Add your first listing</Link>}
+        >
+          It takes about 5 minutes. Have photos of the building, rooms and washroom ready.
+        </EmptyState>
       )}
 
       <div className="space-y-4">
@@ -132,7 +143,7 @@ export default function ProviderDashboard() {
           return (
             <div key={l.id} className="card flex flex-col gap-4 p-4 sm:flex-row">
               <div className="h-28 w-full shrink-0 overflow-hidden rounded-lg bg-stone-200 sm:w-40">
-                {cover && <img src={photoUrl(cover.storage_path)} alt="" className="h-full w-full object-cover" />}
+                {cover && <img src={photoUrl(cover, 400)} alt="" className="h-full w-full object-cover" />}
               </div>
               <div className="flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -148,8 +159,8 @@ export default function ProviderDashboard() {
                   {cheapest && <> · from {formatPrice(cheapest)}</>} · {AVAILABILITY_LABELS[l.availability]}
                 </p>
                 <p className="text-xs text-stone-500">
-                  Last confirmed {formatDate(l.last_confirmed_at)} · {clicks[l.id] ?? 0} contact clicks in 30 days ·{' '}
-                  {l.photos.length} photo{l.photos.length === 1 ? '' : 's'}
+                  Last confirmed {formatDate(l.last_confirmed_at)} · {stats[l.id]?.views ?? 0} views ·{' '}
+                  {stats[l.id]?.contacts ?? 0} contacts (30 days) · {l.photos.length} photo{l.photos.length === 1 ? '' : 's'}
                 </p>
                 {l.moderation_note && ['changes_requested', 'rejected', 'suspended', 'removed'].includes(l.moderation_status) && (
                   <Alert kind="warn">
@@ -246,5 +257,15 @@ function ConfirmButtons({
         Still {value === 'occupied' ? 'full' : 'available'} ✓
       </button>
     </span>
+  );
+}
+
+function StatCard({ label, value, hint }: { label: string; value: number; hint?: string }) {
+  return (
+    <div className="card p-4">
+      <p className="text-xs font-medium text-stone-500">{label}</p>
+      <p className="mt-1 text-2xl font-bold tabular-nums text-stone-900">{value.toLocaleString()}</p>
+      {hint && <p className="text-xs text-stone-500">{hint}</p>}
+    </div>
   );
 }

@@ -28,3 +28,23 @@ export async function submitReport(input: {
     throw new Error(data.error ?? 'Could not send your report');
   }
 }
+
+let lastEvent = '';
+
+/** Anonymous usage counter for the owner dashboard (no cookies, no personal data). */
+export function trackEvent(
+  event: 'page_view' | 'search' | 'listing_view',
+  extra: { listing_id?: string; area_id?: number } = {},
+): void {
+  const path = window.location.pathname + (event === 'search' ? window.location.search : '');
+  const key = `${event}|${path}|${extra.listing_id ?? ''}`;
+  if (key === lastEvent) return; // ignore duplicate fires (StrictMode, re-renders)
+  lastEvent = key;
+  const body = JSON.stringify({ event, path, referrer: document.referrer || null, ...extra });
+  try {
+    if (navigator.sendBeacon?.(`${API_URL}/v1/events`, body)) return;
+  } catch {
+    /* fall through */
+  }
+  fetch(`${API_URL}/v1/events`, { method: 'POST', body, keepalive: true }).catch(() => {});
+}
