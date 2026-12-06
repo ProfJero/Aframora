@@ -216,9 +216,9 @@ export default function Home() {
       </section>
 
       <div ref={resultsRef} className="mx-auto max-w-6xl scroll-mt-20 px-4">
-        <div className="mt-6 flex flex-wrap items-center gap-2">
+        <div className="sticky top-[57px] z-20 -mx-4 mt-4 flex items-center gap-2 overflow-x-auto bg-stone-50/95 px-4 py-3 backdrop-blur [scrollbar-width:none]">
           <button
-            className={`btn btn-sm ${activeFilterCount ? 'btn-primary' : 'btn-secondary'}`}
+            className={`btn btn-sm shrink-0 ${activeFilterCount ? 'btn-primary' : 'btn-secondary'}`}
             onClick={() => setShowFilters((s) => !s)}
             aria-expanded={showFilters}
           >
@@ -230,13 +230,13 @@ export default function Home() {
               <button
                 key={label}
                 onClick={() => update(on ? { min: '', max: '' } : { min: lo, max: hi })}
-                className={`rounded-full border px-3 py-1.5 text-xs font-medium ${on ? 'border-brand-800 bg-brand-800 text-white' : 'border-stone-300 bg-white text-stone-700 hover:border-stone-400'}`}
+                className={`shrink-0 whitespace-nowrap rounded-full border px-3 py-1.5 text-xs font-medium ${on ? 'border-brand-800 bg-brand-800 text-white' : 'border-stone-300 bg-white text-stone-700 hover:border-stone-400'}`}
               >
                 {label}
               </button>
             );
           })}
-          <div className="ml-auto">
+          <div className="ml-auto shrink-0">
             <select className="input w-auto py-2" value={sort} onChange={(e) => set('sort', e.target.value)} aria-label="Sort">
               <option value="fresh">Recently confirmed</option>
               <option value="newest">Newest</option>

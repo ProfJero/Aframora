@@ -5,9 +5,19 @@ import { STATUS_LABELS, timeAgo } from '../../lib/format';
 import { errorMessage, supabase } from '../../lib/supabase';
 import type { ModerationStatus, UserRole } from '../../lib/types';
 
-/* Single-hue brand palette for charts (magnitude, one series per chart). */
+import { Icon, type IconName } from '../../components/icons';
+
+/* One hue per metric: the KPI card, its chart and its bars share it, so colour = identity. */
+type Tone = 'sky' | 'violet' | 'emerald' | 'amber' | 'rose' | 'slate';
+const TONES: Record<Tone, { card: string; icon: string; bar: string; barHover: string }> = {
+  sky: { card: 'bg-sky-50 ring-sky-100', icon: 'bg-sky-500 text-white', bar: '#0284c7', barHover: '#075985' },
+  violet: { card: 'bg-violet-50 ring-violet-100', icon: 'bg-violet-500 text-white', bar: '#7c3aed', barHover: '#5b21b6' },
+  emerald: { card: 'bg-emerald-50 ring-emerald-100', icon: 'bg-emerald-600 text-white', bar: '#059669', barHover: '#065f46' },
+  amber: { card: 'bg-amber-50 ring-amber-100', icon: 'bg-amber-500 text-white', bar: '#d97706', barHover: '#92400e' },
+  rose: { card: 'bg-rose-50 ring-rose-100', icon: 'bg-rose-500 text-white', bar: '#e11d48', barHover: '#9f1239' },
+  slate: { card: 'bg-white ring-stone-200', icon: 'bg-stone-800 text-white', bar: '#15803d', barHover: '#14532d' },
+};
 const BAR = '#15803d';
-const BAR_HOVER = '#14532d';
 
 interface DailyRow {
   day: string;
@@ -63,7 +73,7 @@ export function OverviewPanel({ onGo }: { onGo: (tab: 'review' | 'reports') => v
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-stone-600">How the platform is doing. Visitor counts are anonymous (no IPs or cookies stored).</p>
+        <p className="text-sm text-stone-500">Visitor counts are anonymous: no IP addresses or cookies are stored.</p>
         <div className="inline-flex rounded-lg border border-stone-300 bg-white p-0.5 text-sm" role="group" aria-label="Period">
           {[7, 30, 90].map((d) => (
             <button
@@ -103,27 +113,27 @@ export function OverviewPanel({ onGo }: { onGo: (tab: 'review' | 'reports') => v
           )}
 
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <Kpi label="Visitors" value={data.period.visitors} prev={data.period.visitors_prev} days={days} />
-            <Kpi label="Listing views" value={data.period.listing_views} prev={data.period.listing_views_prev} days={days} />
-            <Kpi label="Contacts made" value={data.period.contacts} prev={data.period.contacts_prev} days={days} hint="WhatsApp + call taps" />
-            <Kpi label="New sign-ups" value={data.period.signups} prev={data.period.signups_prev} days={days} />
-            <Kpi label="New listings" value={data.period.new_listings} prev={data.period.new_listings_prev} days={days} />
+            <Kpi tone="sky" icon="users" label="Visitors" value={data.period.visitors} prev={data.period.visitors_prev} days={days} />
+            <Kpi tone="violet" icon="eye" label="Listing views" value={data.period.listing_views} prev={data.period.listing_views_prev} days={days} />
+            <Kpi tone="emerald" icon="phone" label="Contacts made" value={data.period.contacts} prev={data.period.contacts_prev} days={days} hint="WhatsApp + call taps" />
+            <Kpi tone="amber" icon="userPlus" label="New sign-ups" value={data.period.signups} prev={data.period.signups_prev} days={days} />
+            <Kpi tone="rose" icon="building" label="New listings" value={data.period.new_listings} prev={data.period.new_listings_prev} days={days} />
           </div>
 
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-6">
-            <Mini label="Live listings" value={data.totals.live} />
-            <Mini label="Live & fresh" value={data.totals.live_fresh} />
-            <Mini label="Free beds listed" value={data.totals.beds_listed} />
-            <Mini label="Providers" value={data.totals.providers} />
-            <Mini label="Registered users" value={data.totals.users} />
-            <Mini label="Avg. review time" value={data.totals.avg_review_hours === null ? '—' : `${data.totals.avg_review_hours} h`} />
+            <Mini icon="home" label="Live listings" value={data.totals.live} />
+            <Mini icon="check" label="Live & fresh" value={data.totals.live_fresh} />
+            <Mini icon="bed" label="Free beds listed" value={data.totals.beds_listed} />
+            <Mini icon="briefcase" label="Providers" value={data.totals.providers} />
+            <Mini icon="users" label="Registered users" value={data.totals.users} />
+            <Mini icon="clock" label="Avg. review time" value={data.totals.avg_review_hours === null ? '—' : `${data.totals.avg_review_hours} h`} />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
-            <ChartCard title="Visitors per day" rows={data.daily} field="visitors" />
-            <ChartCard title="Contacts per day" subtitle="Students tapping WhatsApp or Call" rows={data.daily} field="contacts" />
-            <ChartCard title="Listing views per day" rows={data.daily} field="listing_views" />
-            <ChartCard title="Sign-ups per day" rows={data.daily} field="signups" />
+            <ChartCard tone="sky" title="Visitors per day" rows={data.daily} field="visitors" />
+            <ChartCard tone="emerald" title="Contacts per day" subtitle="Students tapping WhatsApp or Call" rows={data.daily} field="contacts" />
+            <ChartCard tone="violet" title="Listing views per day" rows={data.daily} field="listing_views" />
+            <ChartCard tone="amber" title="Sign-ups per day" rows={data.daily} field="signups" />
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
@@ -233,34 +243,45 @@ export function OverviewPanel({ onGo }: { onGo: (tab: 'review' | 'reports') => v
   );
 }
 
-function Kpi({ label, value, prev, days, hint }: { label: string; value: number; prev: number; days: number; hint?: string }) {
+function Kpi({ label, value, prev, days, hint, tone, icon }: { label: string; value: number; prev: number; days: number; hint?: string; tone: Tone; icon: IconName }) {
   const diff = value - prev;
   const pct = prev > 0 ? Math.round((diff / prev) * 100) : null;
+  const t = TONES[tone];
   return (
-    <div className="card p-4">
-      <p className="text-xs font-medium text-stone-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold tabular-nums text-stone-900">{value.toLocaleString()}</p>
-      <p className="mt-0.5 text-xs text-stone-600">
+    <div className={`rounded-2xl p-4 ring-1 ${t.card}`}>
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-medium text-stone-700">{label}</p>
+        <span className={`flex h-8 w-8 items-center justify-center rounded-lg ${t.icon}`}>
+          <Icon name={icon} className="h-4 w-4" />
+        </span>
+      </div>
+      <p className="mt-2 text-3xl font-bold tabular-nums tracking-tight text-stone-900">{value.toLocaleString()}</p>
+      <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-stone-600">
         {diff === 0 ? (
-          'No change'
+          <span className="whitespace-nowrap rounded-full bg-white/70 px-1.5 py-0.5 font-medium text-stone-600">No change</span>
         ) : (
-          <>
-            <span aria-hidden>{diff > 0 ? '▲' : '▼'}</span> {diff > 0 ? '+' : ''}
+          <span className={`whitespace-nowrap rounded-full px-1.5 py-0.5 font-semibold ${diff > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}`}>
+            {diff > 0 ? '▲ +' : '▼ '}
             {pct === null ? diff.toLocaleString() : `${pct}%`}
-          </>
-        )}{' '}
-        vs previous {days} days
+          </span>
+        )}
+        <span className="whitespace-nowrap">vs previous {days} days</span>
       </p>
-      {hint && <p className="text-xs text-stone-400">{hint}</p>}
+      {hint && <p className="mt-0.5 text-xs text-stone-500">{hint}</p>}
     </div>
   );
 }
 
-function Mini({ label, value }: { label: string; value: number | string }) {
+function Mini({ label, value, icon }: { label: string; value: number | string; icon: IconName }) {
   return (
-    <div className="rounded-xl border border-stone-200 bg-white px-3 py-2">
-      <p className="text-lg font-bold tabular-nums text-stone-900">{typeof value === 'number' ? value.toLocaleString() : value}</p>
-      <p className="text-xs text-stone-500">{label}</p>
+    <div className="flex items-center gap-3 rounded-xl border border-stone-200 bg-white px-3 py-2.5">
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-800">
+        <Icon name={icon} className="h-4 w-4" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-lg font-bold leading-tight tabular-nums text-stone-900">{typeof value === 'number' ? value.toLocaleString() : value}</p>
+        <p className="truncate text-xs text-stone-500">{label}</p>
+      </div>
     </div>
   );
 }
@@ -288,7 +309,8 @@ function HBarList({ items, empty }: { items: { label: string; value: number }[];
 const fmtDay = (d: string, long = false) =>
   new Date(`${d}T00:00:00`).toLocaleDateString('en-GB', long ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short' });
 
-function ChartCard({ title, subtitle, rows, field }: { title: string; subtitle?: string; rows: DailyRow[]; field: keyof Omit<DailyRow, 'day'> }) {
+function ChartCard({ title, subtitle, rows, field, tone }: { title: string; subtitle?: string; rows: DailyRow[]; field: keyof Omit<DailyRow, 'day'>; tone: Tone }) {
+  const { bar: BAR_C, barHover: BAR_HOVER_C } = TONES[tone];
   const [view, setView] = useState<'chart' | 'table'>('chart');
   const [hover, setHover] = useState<number | null>(null);
   const values = useMemo(() => rows.map((r) => Number(r[field]) || 0), [rows, field]);
@@ -316,7 +338,10 @@ function ChartCard({ title, subtitle, rows, field }: { title: string; subtitle?:
     <div className="card p-4">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="font-semibold">{title}</h3>
+          <h3 className="flex items-center gap-2 font-semibold">
+            <span className="h-2.5 w-2.5 rounded-full" style={{ background: BAR_C }} aria-hidden />
+            {title}
+          </h3>
           <p className="text-xs text-stone-500">
             {subtitle ? `${subtitle} · ` : ''}
             {total.toLocaleString()} total
@@ -367,7 +392,7 @@ function ChartCard({ title, subtitle, rows, field }: { title: string; subtitle?:
                   {v > 0 && (
                     <path
                       d={`M${x},${padT + plotH} V${y + r} Q${x},${y} ${x + r},${y} H${x + barW - r} Q${x + barW},${y} ${x + barW},${y + r} V${padT + plotH} Z`}
-                      fill={hover === i ? BAR_HOVER : BAR}
+                      fill={hover === i ? BAR_HOVER_C : BAR_C}
                     />
                   )}
                   {/* hit target wider and taller than the bar */}

@@ -112,7 +112,16 @@ export default function ListingDetail() {
     document.getElementById('gallery')?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const contactButtons = provider && isLive && (
+  const contactButtons = provider && isLive && listing.is_demo ? (
+    <>
+      <span className="btn flex-1 cursor-not-allowed bg-stone-200 text-stone-500" title="Sample listing: contact details are not real">
+        WhatsApp
+      </span>
+      <span className="btn btn-secondary flex-1 cursor-not-allowed opacity-60" title="Sample listing: contact details are not real">
+        Call
+      </span>
+    </>
+  ) : provider && isLive && (
     <>
       {whatsapp && (
         <a
@@ -145,6 +154,15 @@ export default function ListingDetail() {
           Share
         </button>
       </div>
+
+      {listing.is_demo && (
+        <div className="mt-4">
+          <Alert kind="info">
+            <strong>Sample listing.</strong> This place was added so you can try Aframora. The name, prices and contact
+            details are examples, not a real hostel.
+          </Alert>
+        </div>
+      )}
 
       {!isLive && (
         <div className="mt-4">

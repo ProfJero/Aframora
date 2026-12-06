@@ -94,7 +94,7 @@ export default function Layout() {
       </main>
 
       <Toaster />
-      <footer className="mt-16 border-t border-stone-200 bg-white">
+      {!location.pathname.startsWith('/admin') && <footer className="mt-16 border-t border-stone-200 bg-white">
         <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 text-sm text-stone-600 md:grid-cols-3">
           <div>
             <Logo />
@@ -122,7 +122,7 @@ export default function Layout() {
             </Link>
           </div>
         </div>
-      </footer>
+      </footer>}
     </div>
   );
 }

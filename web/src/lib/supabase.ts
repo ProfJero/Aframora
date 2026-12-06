@@ -11,7 +11,7 @@ export const PHOTO_BUCKET = 'listing-photos';
 export const API_URL = import.meta.env.VITE_API_URL as string;
 
 export interface PhotoRef {
-  storage?: 'supabase' | 'cloudinary';
+  storage?: 'supabase' | 'cloudinary' | 'static';
   storage_path?: string | null;
   url?: string | null;
 }
@@ -24,6 +24,7 @@ export function photoUrl(photo: PhotoRef, width = 800): string {
   if (photo.storage === 'cloudinary' && photo.url) {
     return photo.url.replace('/image/upload/', `/image/upload/f_auto,q_auto,c_limit,w_${width}/`);
   }
+  if (photo.storage === 'static' && photo.url) return photo.url;
   return supabase.storage.from(PHOTO_BUCKET).getPublicUrl(photo.storage_path ?? '').data.publicUrl;
 }
 

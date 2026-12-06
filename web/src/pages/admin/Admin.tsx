@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Alert, FreshnessBadge, PageTitle, Spinner, StatusBadge, toast } from '../../components/ui';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Icon, type IconName } from '../../components/icons';
+import { Alert, FreshnessBadge, Spinner, StatusBadge, toast } from '../../components/ui';
 import {
   PROVIDER_TYPE_LABELS,
   REPORT_REASON_LABELS,
@@ -23,12 +24,59 @@ import { useLookups } from '../../lib/useLookups';
 import { useAuth } from '../../lib/auth';
 import { ActivityPanel, OverviewPanel, UsersPanel } from './Overview';
 
-type Tab = 'overview' | 'review' | 'listings' | 'reports' | 'providers' | 'users' | 'activity' | 'settings';
+type Tab = 'overview' | 'review' | 'reports' | 'listings' | 'providers' | 'users' | 'activity' | 'settings' | 'samples';
+
+const NAV: { group: string; items: { tab: Tab; label: string; icon: IconName }[] }[] = [
+  { group: '', items: [{ tab: 'overview', label: 'Overview', icon: 'chart' }] },
+  {
+    group: 'Moderation',
+    items: [
+      { tab: 'review', label: 'Review queue', icon: 'inbox' },
+      { tab: 'reports', label: 'Reports', icon: 'flag' },
+      { tab: 'listings', label: 'All listings', icon: 'home' },
+    ],
+  },
+  {
+    group: 'People',
+    items: [
+      { tab: 'providers', label: 'Providers', icon: 'briefcase' },
+      { tab: 'users', label: 'Users', icon: 'users' },
+    ],
+  },
+  {
+    group: 'Platform',
+    items: [
+      { tab: 'activity', label: 'Activity', icon: 'activity' },
+      { tab: 'samples', label: 'Sample data', icon: 'sparkles' },
+      { tab: 'settings', label: 'Areas & settings', icon: 'settings' },
+    ],
+  },
+];
+
+const TITLES: Record<Tab, [string, string]> = {
+  overview: ['Overview', 'How the platform is doing'],
+  review: ['Review queue', 'New and edited listings waiting for a decision'],
+  reports: ['Reports', 'Problems students have flagged'],
+  listings: ['All listings', 'Every listing on the platform'],
+  providers: ['Providers', 'Landlords, hostel managers and agents'],
+  users: ['Users', 'Everyone with an account'],
+  activity: ['Activity', 'What has happened recently'],
+  samples: ['Sample data', 'Example listings for trying the platform'],
+  settings: ['Areas & settings', 'Areas, freshness rules and limits'],
+};
 
 export default function Admin() {
-  const { session } = useAuth();
-  const [tab, setTab] = useState<Tab>('overview');
+  const { session, profile } = useAuth();
+  const [params, setParams] = useSearchParams();
+  const tab = (TITLES[params.get('tab') as Tab] ? params.get('tab') : 'overview') as Tab;
+  const [drawer, setDrawer] = useState(false);
   const [counts, setCounts] = useState<{ pending: number; reports: number }>({ pending: 0, reports: 0 });
+
+  const setTab = (t: Tab) => {
+    setParams(t === 'overview' ? {} : { tab: t });
+    setDrawer(false);
+    window.scrollTo(0, 0);
+  };
 
   const loadCounts = useCallback(async () => {
     const [p, r] = await Promise.all([
@@ -41,44 +89,155 @@ export default function Admin() {
     loadCounts();
   }, [loadCounts]);
 
-  const tabs: [Tab, string, number?][] = [
-    ['overview', 'Overview'],
-    ['review', 'Review queue', counts.pending],
-    ['reports', 'Reports', counts.reports],
-    ['listings', 'All listings'],
-    ['providers', 'Providers'],
-    ['users', 'Users'],
-    ['activity', 'Activity'],
-    ['settings', 'Areas & settings'],
-  ];
+  useEffect(() => {
+    if (!drawer) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setDrawer(false);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [drawer]);
+
+  const badge = (t: Tab) => (t === 'review' ? counts.pending : t === 'reports' ? counts.reports : 0);
+
+  const nav = (
+    <nav aria-label="Dashboard" className="space-y-5">
+      {NAV.map((g) => (
+        <div key={g.group || 'main'}>
+          {g.group && <p className="mb-1 px-3 text-[11px] font-semibold uppercase tracking-wider text-stone-400">{g.group}</p>}
+          <ul className="space-y-0.5">
+            {g.items.map((it) => {
+              const active = tab === it.tab;
+              const n = badge(it.tab);
+              return (
+                <li key={it.tab}>
+                  <button
+                    onClick={() => setTab(it.tab)}
+                    aria-current={active ? 'page' : undefined}
+                    className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${active ? 'bg-brand-800 text-white shadow-sm' : 'text-stone-600 hover:bg-stone-100 hover:text-stone-900'}`}
+                  >
+                    <Icon name={it.icon} className="h-[18px] w-[18px] shrink-0" />
+                    <span className="flex-1 text-left">{it.label}</span>
+                    {n > 0 && (
+                      <span className={`rounded-full px-1.5 text-xs font-bold ${active ? 'bg-white/20 text-white' : it.tab === 'reports' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-800'}`}>{n}</span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  );
+
+  const [title, subtitle] = TITLES[tab];
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      <PageTitle title="Owner dashboard" subtitle="Platform health, moderation, users and settings" />
+    <div className="mx-auto flex max-w-[1400px] gap-8 px-4 py-6 lg:px-6">
+      {/* Desktop sidebar */}
+      <aside className="hidden w-60 shrink-0 lg:block">
+        <div className="sticky top-20 space-y-6">
+          <div className="rounded-xl bg-gradient-to-br from-brand-800 to-brand-900 p-4 text-white">
+            <p className="text-xs text-brand-100">Owner dashboard</p>
+            <p className="mt-0.5 truncate font-semibold">{profile?.full_name || session?.user.email}</p>
+          </div>
+          {nav}
+        </div>
+      </aside>
 
-      <div className="sticky top-[57px] z-20 -mx-4 mb-6 overflow-x-auto border-b border-stone-200 bg-stone-50/95 px-4 backdrop-blur">
-        <div className="flex gap-1">
-          {tabs.map(([t, label, n]) => (
-            <button
-              key={t}
-              onClick={() => setTab(t)}
-              className={`-mb-px flex shrink-0 items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium ${tab === t ? 'border-brand-800 text-brand-900' : 'border-transparent text-stone-600 hover:text-stone-900'}`}
-            >
-              {label}
-              {!!n && <span className="rounded-full bg-amber-400 px-1.5 text-xs font-bold text-stone-900">{n}</span>}
-            </button>
-          ))}
+      {/* Mobile drawer */}
+      {drawer && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Dashboard menu">
+          <div className="absolute inset-0 bg-stone-900/40" onClick={() => setDrawer(false)} />
+          <div className="absolute inset-y-0 left-0 w-72 overflow-y-auto bg-white p-4 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <p className="font-semibold">Owner dashboard</p>
+              <button onClick={() => setDrawer(false)} className="rounded-lg p-2 hover:bg-stone-100" aria-label="Close menu">
+                <Icon name="x" />
+              </button>
+            </div>
+            {nav}
+          </div>
+        </div>
+      )}
+
+      <div className="min-w-0 flex-1">
+        <div className="mb-6 flex items-center gap-3">
+          <button onClick={() => setDrawer(true)} className="rounded-lg border border-stone-200 bg-white p-2 lg:hidden" aria-label="Open dashboard menu" aria-expanded={drawer}>
+            <Icon name="menu" />
+          </button>
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-stone-900 md:text-2xl">{title}</h1>
+            <p className="text-sm text-stone-500">{subtitle}</p>
+          </div>
+        </div>
+
+        {tab === 'overview' && <OverviewPanel onGo={setTab} />}
+        {tab === 'review' && <ListingsPanel statuses={['pending_review']} onChange={loadCounts} expanded />}
+        {tab === 'listings' && <ListingsPanel statuses={null} onChange={loadCounts} />}
+        {tab === 'reports' && <ReportsPanel onChange={loadCounts} />}
+        {tab === 'providers' && <ProvidersPanel />}
+        {tab === 'users' && <UsersPanel myId={session?.user.id} />}
+        {tab === 'activity' && <ActivityPanel />}
+        {tab === 'samples' && <SamplePanel />}
+        {tab === 'settings' && <SettingsPanel />}
+      </div>
+    </div>
+  );
+}
+
+function SamplePanel() {
+  const [count, setCount] = useState<number | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = useCallback(async () => {
+    const { count } = await supabase.from('listings').select('id', { count: 'exact', head: true }).eq('is_demo', true);
+    setCount(count ?? 0);
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const run = async (fn: 'admin_delete_demo' | 'admin_load_demo') => {
+    if (fn === 'admin_delete_demo' && !confirm('Delete all sample listings and the two sample provider accounts? Real listings are not affected.')) return;
+    setBusy(true);
+    const { data, error } = await supabase.rpc(fn);
+    setBusy(false);
+    if (error) return toast(errorMessage(error), 'error');
+    toast(fn === 'admin_delete_demo' ? `${data} sample listings deleted` : `${data} sample listings added`);
+    load();
+  };
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-[2fr_1fr]">
+      <div className="card p-6">
+        <div className="flex items-start gap-4">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-violet-100 text-violet-700">
+            <Icon name="sparkles" />
+          </span>
+          <div>
+            <p className="text-3xl font-bold tabular-nums">{count ?? '…'}</p>
+            <p className="text-sm text-stone-600">sample listings live on the site</p>
+          </div>
+        </div>
+        <p className="mt-4 text-sm text-stone-600">
+          Sample listings are example hostels and rooms around campus, so you and testers can try searching, filtering,
+          the photo gallery and the listing page. They are marked <span className="badge bg-stone-100 text-stone-700">Sample</span>{' '}
+          everywhere, their contact buttons are switched off, and they belong to two sample provider accounts that
+          nobody can sign in to.
+        </p>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <button className="btn btn-danger" disabled={busy || !count} onClick={() => run('admin_delete_demo')}>
+            <Icon name="trash" className="h-4 w-4" /> Delete all sample data
+          </button>
+          <button className="btn btn-secondary" disabled={busy} onClick={() => run('admin_load_demo')}>
+            <Icon name="sparkles" className="h-4 w-4" /> {count ? 'Restore missing samples' : 'Load sample data'}
+          </button>
         </div>
       </div>
-
-      {tab === 'overview' && <OverviewPanel onGo={setTab} />}
-      {tab === 'review' && <ListingsPanel statuses={['pending_review']} onChange={loadCounts} expanded />}
-      {tab === 'listings' && <ListingsPanel statuses={null} onChange={loadCounts} />}
-      {tab === 'reports' && <ReportsPanel onChange={loadCounts} />}
-      {tab === 'providers' && <ProvidersPanel />}
-      {tab === 'users' && <UsersPanel myId={session?.user.id} />}
-      {tab === 'activity' && <ActivityPanel />}
-      {tab === 'settings' && <SettingsPanel />}
+      <div className="card bg-amber-50 p-5 text-sm text-amber-900 ring-1 ring-amber-200">
+        <p className="font-semibold">Before you launch</p>
+        <p className="mt-1">Delete the sample data once real providers have added their places, so students only see real listings.</p>
+        <p className="mt-3">You can also delete a single sample from <strong>All listings</strong>: open it and choose Delete permanently.</p>
+      </div>
     </div>
   );
 }
@@ -158,6 +317,7 @@ function AdminListing({ listing: l, expanded, onDone }: { listing: ListingFull; 
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={l.moderation_status} />
             {l.moderation_status === 'published' && <FreshnessBadge lastConfirmed={l.last_confirmed_at} availability={l.availability} />}
+            {l.is_demo && <span className="badge bg-violet-100 text-violet-800">Sample</span>}
             <span className="text-xs text-stone-500">{listingRef(l.id)}</span>
           </div>
           <h3 className="mt-1 font-semibold">{l.title}</h3>
@@ -233,6 +393,23 @@ function AdminListing({ listing: l, expanded, onDone }: { listing: ListingFull; 
               <button className="btn btn-danger btn-sm" disabled={busy} onClick={() => moderate('remove')}>Remove</button>
             )}
             <Link to={`/listing/${l.id}`} className="btn btn-secondary btn-sm" target="_blank">Preview page</Link>
+            {l.is_demo && (
+              <button
+                className="btn btn-danger btn-sm"
+                disabled={busy}
+                onClick={async () => {
+                  if (!confirm('Delete this sample listing permanently?')) return;
+                  setBusy(true);
+                  const { error } = await supabase.from('listings').delete().eq('id', l.id);
+                  setBusy(false);
+                  if (error) return setError(errorMessage(error));
+                  toast('Sample listing deleted');
+                  onDone();
+                }}
+              >
+                Delete permanently
+              </button>
+            )}
           </div>
         </div>
       )}

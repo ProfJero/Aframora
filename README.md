@@ -99,6 +99,7 @@ go to Supabase Storage automatically, and existing photos keep working after the
 
 `/admin` (admins only) has:
 
+- Left sidebar (slide-out menu on phones) with Overview, Moderation, People and Platform sections.
 - **Overview** — visitors, listing views, contacts, sign-ups and new listings for 7/30/90 days
   with change vs the previous period; daily charts (each with a table view); listings by status;
   freshness; contact channels; devices; per-area supply, median price and demand; top listings;
@@ -107,6 +108,15 @@ go to Supabase Storage automatically, and existing photos keep working after the
 - **Users** — search everyone, change roles (logged; you can't change your own).
 - **Activity** — feed of sign-ups, submissions, moderation decisions and reports.
 - **Areas & settings** — add/hide areas, freshness rules, rate limits.
+
+## Sample data
+
+Six sample listings (Amamoma, Ayensu, Kwaprow, Apewosika, Kokoado, Duakor) with photos are
+loaded so the site can be tried end to end. They are labelled **Sample** everywhere, their
+contact buttons are switched off, and they belong to two sample provider accounts that nobody
+can sign in to. Remove them all from **Owner dashboard → Sample data → Delete all sample data**
+(or one at a time from All listings), and bring them back with **Load sample data**.
+Photos live in `web/public/demo/` (Unsplash licence, see `CREDITS.txt`).
 
 ## Making someone an admin
 

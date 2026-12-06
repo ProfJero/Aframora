@@ -76,7 +76,7 @@ export type PhotoCategory = 'building' | 'room' | 'washroom' | 'kitchen' | 'comm
 export interface ListingPhoto {
   id: string;
   listing_id: string;
-  storage: 'supabase' | 'cloudinary';
+  storage: 'supabase' | 'cloudinary' | 'static';
   storage_path: string | null;
   public_id: string | null;
   url: string | null;
@@ -109,6 +109,7 @@ export interface Listing {
   submitted_at: string | null;
   created_at: string;
   updated_at: string;
+  is_demo: boolean;
 }
 
 export interface ListingFull extends Listing {
